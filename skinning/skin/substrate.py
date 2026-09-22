@@ -407,20 +407,41 @@ def from_obj(path, metadata: dict | None = None, grid: float = 1e-6) -> list:
     Blender cannot be the reader — a `.blend` needs `bpy`, and geometry here is
     headless — so the handoff is one OBJ export, which trimesh loads without it.
 
+    Everything after the parse is `from_groups`, which a host that owns its
+    geometry calls directly with the same loops — see there for the metadata,
+    the names and what raises.
+    """
+    vertices, groups = _parse_obj(Path(path).read_text())
+    return from_groups(vertices, groups, metadata, grid, source=str(path))
+
+
+def from_groups(
+    vertices, groups, metadata: dict | None = None, grid: float = 1e-6, source: str = "substrate"
+) -> list:
+    """One part per body of each named group of face loops — `from_obj` without the file.
+
+    `vertices` is a sequence of `(x, y, z)`; `groups` is `[(name, [loop, ...])]`
+    with every loop a list of 0-based indices into `vertices`, in any winding.
+    That is exactly what `_parse_obj` hands `from_obj`, and the split exists so
+    a host that generates its substrate — the student-house builds every part
+    from its own manifest, offline — gets the identical reading without writing
+    an OBJ to disk and parsing it back. Two readers of one substrate would be
+    two sources of truth for what a part is; this keeps one.
+
     `metadata` is merged into every part. It is a plain dict rather than anything
     named, because `skinning/skin/` does not know what a facade is: `build.py` passes
     `{FACADE: RAINSCREEN}` the same way `current_substrate()` stamps its four.
-    Each part also carries its `o` name as `metadata["name"]`, so a raise
+    Each part also carries its group name as `metadata["name"]`, so a raise
     downstream can say which object it meant.
 
     Raises on a group with no faces, a face loop `polyhedron`'s fan cannot
     triangulate faithfully, and a part that is not a closed solid — the last
     because `skin_over` unions the parts, and a union of open shells produces
-    nonsense rather than an error. Each names the object.
+    nonsense rather than an error. Each names the object, prefixed by `source`.
     """
-    vertices, groups = _parse_obj(Path(path).read_text())
+    path = source
     if not groups:
-        raise ValueError(f"{path}: no `o` groups, so the file names no parts")
+        raise ValueError(f"{path}: no groups (`o` in an OBJ), so the substrate names no parts")
 
     points = snapped(vertices, grid)
     parts = []
