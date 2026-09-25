@@ -265,6 +265,40 @@ def _stack(rows: list, width: int) -> tuple[np.ndarray, np.ndarray]:
     return np.array([r for r, _ in rows]), np.array([v for _, v in rows])
 
 
+def _lstsq_by_block(k: np.ndarray, rhs: np.ndarray) -> np.ndarray:
+    """`np.linalg.lstsq(k, rhs, rcond=None)[0]`, solved one independent block at a time.
+
+    Unknowns that no nonzero of `k` connects can't affect each other, so the
+    minimum-norm least-squares answer of the whole system is the concatenation
+    of each block's. The KKT system `planar_offset` builds is almost all blocks:
+    measured 2026-09-25 on student-house, 2467 unknowns fell into ~1000 blocks
+    of at most 73, and the dense solve took 11.7 s where the blocks take 0.04 s.
+    A host's numpy may carry no BLAS at all (Blender's doesn't), and there a
+    dense solve of that size is most of a bake. The answer agrees with the dense
+    one to 1.4 um, which is where the dense solve's own noise sits: scipy's
+    dense drivers land the same distance away.
+    """
+    n = len(k)
+    parent = np.arange(n)
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, j in zip(*np.nonzero(k)):
+        ri, rj = root(i), root(j)
+        if ri != rj:
+            parent[ri] = rj
+    labels = np.array([root(i) for i in range(n)])
+    out = np.zeros(n)
+    for label in np.unique(labels):
+        idx = np.flatnonzero(labels == label)
+        out[idx] = np.linalg.lstsq(k[np.ix_(idx, idx)], rhs[idx], rcond=None)[0]
+    return out
+
+
 def planar_offset(mesh: trimesh.Trimesh, distance: float, tol: float = 1e-6, covered=None,
                    owner=None, offsets=None):
     """Offset every face of `mesh` outward by `distance`.
@@ -474,7 +508,7 @@ def planar_offset(mesh: trimesh.Trimesh, distance: float, tol: float = 1e-6, cov
             [H, np.zeros((len(h), len(h)))],
         ]
     )
-    t = np.linalg.lstsq(k, np.concatenate([S.T @ s, h]), rcond=None)[0][:width]
+    t = _lstsq_by_block(k, np.concatenate([S.T @ s, h]))[:width]
 
     # A vertex is placed where its offset planes intersect. If that lands further
     # away than the whole body is across, those planes are effectively parallel

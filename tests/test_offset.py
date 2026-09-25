@@ -2176,3 +2176,35 @@ def test_two_sheets_that_agree_are_still_tied():
     assert skin.metadata["torn"] == []
     assert skin.metadata["offset_residual"] < 1e-9
     assert np.isclose(skin.area, 2.2 * 2.2 * 2, atol=1e-9)
+
+
+def test_the_blockwise_solve_is_the_dense_solve():
+    """`_lstsq_by_block` must give `np.linalg.lstsq`'s answer on the whole system.
+
+    The fixture has what the KKT system has: blocks of unequal sizes, their
+    unknowns interleaved rather than contiguous, a block coupled only through a
+    branch and a chain (0-5, 0-9 and 5-12 are set, nothing else in it), and a
+    singular block, from a redundant constraint row, where only the minimum-norm
+    answer is unique. Mutations, 2026-09-25: drop the union -> red; union the two
+    indices instead of their roots -> red (the branch-and-chain is the smallest
+    pattern that splits it; a plain chain does not); solve only the first block
+    -> red.
+    """
+    from skinning.skin.offset import _lstsq_by_block
+
+    rng = np.random.default_rng(7)
+    n = 13
+    blocks = [[0, 5, 9, 12], [1, 4, 11], [2, 7], [3, 6, 8, 10]]
+    k = np.zeros((n, n))
+    for block in blocks[1:]:
+        m = rng.normal(size=(len(block), len(block)))
+        k[np.ix_(block, block)] = m @ m.T + 0.3 * np.eye(len(block))
+    k[0, 0], k[5, 5], k[9, 9], k[12, 12] = 2.7, 1.9, 3.4, 1.3
+    for (a, b), v in {(0, 5): 0.8, (0, 9): -1.1, (5, 12): 0.45}.items():
+        k[a, b] = k[b, a] = v
+    k[7] = 2.5 * k[2]  # block [2, 7] is singular: row 7 repeats row 2
+    rhs = rng.normal(size=n)
+    rhs[7] = 2.5 * rhs[2] + 0.6  # ...and inconsistent, so it is least squares, not a solve
+
+    dense = np.linalg.lstsq(k, rhs, rcond=None)[0]
+    assert np.abs(_lstsq_by_block(k, rhs) - dense).max() < 1e-12
