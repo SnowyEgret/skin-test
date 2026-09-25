@@ -677,11 +677,34 @@ def _owner(body: trimesh.Trimesh, parts: list[trimesh.Trimesh]) -> np.ndarray:
     Needed because the union merges coplanar faces across parts: the perimeter
     planes carry faces from several parts at once and they are not
     interchangeable.
+
+    Only a part whose bounding box comes within `OWNER_TOL` of a centre is
+    asked for its nearest point: a surface is never nearer than its box, so a
+    part further than that can't beat a candidate lying on the centre. A face
+    whose best candidate is still further than `OWNER_TOL` has no part under it,
+    and every part is asked, as before. So the answer is the full search's,
+    ties included. Measured 2026-09-25 on student-house: 13.8 s -> 0.55 s over
+    its seven skins, no face assigned differently.
     """
     centres = body.triangles.mean(axis=1)
-    return np.array(
-        [trimesh.proximity.closest_point(p, centres)[1] for p in parts]
-    ).argmin(axis=0)
+    distance = np.full((len(parts), len(centres)), np.inf)
+    for i, part in enumerate(parts):
+        lo, hi = part.bounds
+        gap = np.linalg.norm(np.maximum(0.0, np.maximum(lo - centres, centres - hi)), axis=1)
+        near = np.flatnonzero(gap <= OWNER_TOL)
+        if len(near):
+            distance[i, near] = trimesh.proximity.closest_point(part, centres[near])[1]
+    stray = np.flatnonzero(distance.min(axis=0) > OWNER_TOL)
+    if len(stray):
+        for i, part in enumerate(parts):
+            distance[i, stray] = trimesh.proximity.closest_point(part, centres[stray])[1]
+    return distance.argmin(axis=0)
+
+
+#: How near a part's box must come to a face centre for `_owner` to ask that
+#: part. A union face lies ON its part, so its distance is float noise; 1 um is
+#: far above that and far below any gap the substrate models.
+OWNER_TOL = 1e-6
 
 
 def _plane_rows(body) -> np.ndarray:

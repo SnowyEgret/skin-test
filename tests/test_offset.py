@@ -2208,3 +2208,56 @@ def test_the_blockwise_solve_is_the_dense_solve():
 
     dense = np.linalg.lstsq(k, rhs, rcond=None)[0]
     assert np.abs(_lstsq_by_block(k, rhs) - dense).max() < 1e-12
+
+
+def test_the_owner_of_a_face_is_the_full_search_s():
+    """`_owner`'s box filter must not change which part owns a face.
+
+    Part 0 is a box turned 30 degrees about z, so its bounding box covers part
+    1's top faces while its surface does not reach them: a filter that took the
+    box for the surface would hand them to part 0. The last face floats 0.3 m
+    above every part, inside no box, so only the fallback can place it, and its
+    nearest part is 2, not the 0 an all-infinite row would give.
+
+    The filter is also the whole point, and a wrong one is invisible to the
+    answer: inverted, it asks only the far parts, every face then falls back to
+    the full search, and the owners come out right, slowly. So the points the
+    search is asked about are counted too: fewer than the full search's.
+    Mutations, 2026-09-25: box gap used as the distance -> red; fallback
+    dropped -> red; filter inverted -> red on the count alone.
+    """
+    from skinning.skin.offset import _owner
+
+    turned = trimesh.creation.box(extents=(2.6, 0.7, 0.45))
+    turned.apply_transform(trimesh.transformations.rotation_matrix(np.radians(30), [0, 0, 1]))
+    turned.apply_translation((0.35, 0.2, 0.0))
+    flat = trimesh.creation.box(extents=(1.1, 1.7, 0.2))
+    flat.apply_translation((0.9, 0.55, 0.0))
+    tall = trimesh.creation.box(extents=(0.5, 0.8, 1.3))
+    tall.apply_translation((3.2, -1.4, 0.9))
+    parts = [turned, flat, tall]
+
+    stray = trimesh.Trimesh(
+        vertices=[[3.1, -1.5, 1.85], [3.3, -1.5, 1.85], [3.2, -1.3, 1.85]], faces=[[0, 1, 2]]
+    )
+    body = trimesh.util.concatenate(parts + [stray])
+    centres = body.triangles.mean(axis=1)
+    full = np.array([trimesh.proximity.closest_point(p, centres)[1] for p in parts]).argmin(axis=0)
+
+    assert full[-1] == 2
+    covered = (np.abs(centres - turned.bounds.mean(axis=0)) <= np.ptp(turned.bounds, axis=0) / 2).all(axis=1)
+    assert (covered & (full == 1)).any()  # the fixture poses what it claims to
+    asked = []
+    real = trimesh.proximity.closest_point
+
+    def counting(mesh, points):
+        asked.append(len(points))
+        return real(mesh, points)
+
+    trimesh.proximity.closest_point = counting
+    try:
+        owners = _owner(body, parts)
+    finally:
+        trimesh.proximity.closest_point = real
+    assert (owners == full).all()
+    assert sum(asked) < len(parts) * len(centres), asked
