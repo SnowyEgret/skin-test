@@ -93,6 +93,13 @@ def classify(part: trimesh.Trimesh, margin: float, aspect: float) -> str:
     return by_area
 
 
+#: The metadata key `rules.group_cornices` stamps on a cornice (`rules.CORNICE` is
+#: this). Here because `role_of` reads it, and rules imports substrate, not back.
+BAND = "cornice"
+#: ...and the key `rules.group_caps` stamps on a cap plate it joins to its wall.
+CAP = "joined_cap"
+
+
 def role_of(classify, bodies: list) -> str:
     """Classify one element — its bodies unioned — and name it if it is ambiguous.
 
@@ -102,8 +109,27 @@ def role_of(classify, bodies: list) -> str:
     matching a horizontality against every part by hand. Both callers
     (`build.group_caps` and `Faces.roles`) classify an element exactly this way,
     so the union and the naming live here rather than twice over.
+
+    **A cornice or a joined cap does not vote** (2026-11-30). `group_cornices` joins a band to
+    its wall *because* the band alone classifies as nothing useful -- its role
+    is its host's -- so the element is classified on its other members, the
+    band riding along. Counted in, it can tip a wall block-like: the student-
+    house's street cornice grown to 120 mm past the brick made
+    `Parapet-Unit8-E` 0.670 x 0.6965 across its two short extents, refused at
+    `aspect` 0.85, where the parapet alone reads WALL. The cap plate is the
+    same case one step later -- `group_caps` joins it because its role is the
+    wall's, and it oversails the cornice, so parapet + cap measured 0.670 x
+    0.7305 and was refused in `Faces.roles` once the band had stopped voting.
+    An element that is nothing BUT bands and caps is classified as it stands.
+
+    **Limitation:** `CAP` is stamped by `group_caps` when it JOINS a cap that
+    arrived as its own object. A cap baked inside its wall's object is never a
+    separate lift, carries no stamp, and still votes -- so a wide cornice on
+    such a substrate can still be refused. No substrate here bakes caps that
+    way (the student-house's are `CapPlate-*` objects); fix it when one does.
     """
-    body = bodies[0] if len(bodies) == 1 else union(bodies)
+    voters = [b for b in bodies if not (b.metadata.get(BAND) or b.metadata.get(CAP))] or bodies
+    body = voters[0] if len(voters) == 1 else union(voters)
     try:
         return classify(body)
     except AmbiguousPart as ambiguous:

@@ -298,7 +298,7 @@ Key invariants, each of which spans several files:
 ## Parameters
 
 `skin-parameters.yaml` holds every tunable number: `classify`'s two thresholds, `fall`, `reveal`,
-and the skin distances. `skinning/skin/parameters.py` is the **only** module that imports `yaml` or
+`fascia` and the skin distances. `skinning/skin/parameters.py` is the **only** module that imports `yaml` or
 `jsonschema`, and nothing else takes a path — the core takes a params *dict*. That is the
 student-house seam exactly: `skin_pipeline.run(manifest, props, topo)` takes plain data and its
 sub-modules read `topo["cladding"]["allowance"]` without parsing anything. Keep it that way, or
@@ -326,7 +326,9 @@ means that feature is off, and zero is an integer multiple of everything. (This 
 distance between two surfaces exactly as a skin distance is; `base` and `close` are exempt for
 being a datum and a bound on a cleanup, which is a reason `reveal` cannot borrow. It cost
 something to keep: Duncan asked for 16 mm on 2026-08-27, which is 2x `Membrane.distance`, and
-authored **0.018** rather than move the membrane off 8 mm. It is a named function the caller opts into, not part of
+authored **0.018** rather than move the membrane off 8 mm. **`fascia`** (2026-11-30: a wrapped cornice's
+front -- the coping's downturn -- stands this off the band instead of `distance`; `rules.fascia_faces`)
+is a seed on the same terms; the rig carries 0.013, the student-house builds at 0.010. It is a named function the caller opts into, not part of
 `validate`, because it is a discipline for a test rig rather than a code requirement.
 
 Blender's python needs neither PyYAML nor jsonschema: `blender/display.py` imports only `bpy`,
@@ -334,7 +336,7 @@ Blender's python needs neither PyYAML nor jsonschema: `blender/display.py` impor
 
 **On migration** the host installs `skinning` (`pip install git+ssh://git@github.com/SnowyEgret/skin-test`,
 or a path, or a submodule on `sys.path` — the wheel is the same either way) and imports
-`skinning.rules` and `skinning.pipeline`. Then the `classify` / `fall` / `reveal` / `skins` block moves into
+`skinning.rules` and `skinning.pipeline`. Then the `classify` / `fall` / `reveal` / `fascia` / `skins` block moves into
 `student-house-parameters.yaml` under a `skin:` key, its schema is pasted into that repo's
 schema, and the caller passes `topo["skin"]` where `build.py` passes `load_validated()` into
 `pipeline.run`. What the host has to supply besides the numbers is what `build.stamped` supplies

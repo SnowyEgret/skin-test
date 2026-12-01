@@ -50,6 +50,15 @@ fall: 0.707
 # (Duncan, 2026-08-27, choosing that over moving the membrane off 8 mm).
 reveal: 0.018
 
+# The third allowance (Duncan, 2026-11-30): where a cladding skin WRAPS a
+# cornice -- a coping running down the band -- its front leg stands `fascia`
+# off the cornice's front face, not `distance`; the top keeps `distance`. A
+# seed like `reveal`: the student-house builds at 0.010, but 0.010 is 1/8 of
+# its rainscreen and 1/15 of its brick, which `check_seeds` refuses, so the
+# rig carries 0.013 -- no multiple of any distance here (0.009, 0.011 and
+# 0.017 each are)
+fascia: 0.013
+
 # The skin distances. NON-DEGENERATE SEEDS (student-house CLAUDE.md, hard
 # rule, enforced by `parameters.check_seeds`): no two are equal and none is an
 # integer multiple of another. `Membrane.drop` and `Cladding.distance` were both

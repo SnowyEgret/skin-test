@@ -60,7 +60,7 @@ TOL = 1e-6  # 1 um, same grid substrate.prism() snaps to
 # brick, and a facade's material is a design decision, not a fact about where it
 # sits.
 FACADE = "facade"
-CORNICE = "cornice"  # stamped by group_cornices; the cladding stops below one
+CORNICE = substrate.BAND  # "cornice"; stamped by group_cornices; the cladding stops below one
 # ...and stamped on the wall a cornice *finishes*: a cornice flush with its
 # host's top is that wall's own cladding zone, where one partway up the face is
 # a local interruption of one. Derived, and deliberately not a material: it says
@@ -68,6 +68,12 @@ CORNICE = "cornice"  # stamped by group_cornices; the cladding stops below one
 # brick on the street front, block on the firewall — stays authored on the part
 # like every other cladding system. See `group_cornices` and `masonry_faces`
 TOP_CORNICE = "top_cornice"
+# ...and stamped on the cornice itself: the direction it stands proud in, which
+# names its FRONT -- the face a coping's fascia runs down, and the one face
+# `fascia_faces` holds at `fascia` (Duncan, 2026-11-30). The host's
+# `TOP_CORNICE` is the same vector, but only where the band finishes the wall;
+# a cornice knows its own front either way
+CORNICE_FRONT = "cornice_front"
 # A wall the substrate cannot yet say the outside of, and which therefore takes
 # no skin at all. Authored, like `FACADE`, and for the stronger version of the
 # same reason: where a material is a design decision no shape implies, this is a
@@ -444,6 +450,7 @@ def group_cornices(parts: list) -> list:
         # every synthetic fixture -- `cladding_faces` would have wrapped a
         # cornice instead of stopping below it. Found on review, 2026-08-26
         parts[index].metadata[CORNICE] = True
+        parts[index].metadata[CORNICE_FRONT] = tuple(outward)
         # ...and the host is stamped when the cornice **finishes** it: a band
         # flush with the wall's top makes the whole face below one cladding
         # zone, which is what a masonry facade under a coping course is. A
@@ -540,6 +547,7 @@ def group_caps(parts: list, classify) -> list:
     for lift, _, owner in claims.values():
         for index in lift:
             parts[index].metadata["object"] = owner
+            parts[index].metadata[substrate.CAP] = True    # its role is the wall's: see role_of
     return parts
 
 
@@ -1485,7 +1493,50 @@ def flush_faces(faces, fall, covers) -> np.ndarray:
     return wrapped(faces, covers) & (faces.normals[:, 2] < -TOL)
 
 
-def skin_offsets(faces, fall, mine, reveal, keep, others):
+#: How parallel to `CORNICE_FRONT` a face must be to be the front: 0.9999 is
+#: 0.81 deg -- every front here is axis-aligned, and union noise is ~1e-6
+FRONT_COS = 0.9999
+
+
+def fascia_faces(faces, fall, covers):
+    """The front of a cornice this skin wraps -- the plane it holds at `fascia`.
+
+    Duncan, 2026-11-30: *"The front surface of a cornice is clad with a special
+    cladding offset seeded to 10mm."* A coping is one folded sheet: its top
+    stands the skin's own `distance` over the cap, and its front leg -- the
+    downturn over the band -- comes in to `fascia`, close to the face, instead
+    of carrying the whole cavity down. At the mitoyen that is the difference
+    between 80 mm over the party line and 10.
+
+    The front is the face whose normal points the way the cornice stands proud
+    (`CORNICE_FRONT`, stamped by `group_cornices`) -- the half-space test
+    `masonry_faces` uses, and for the same reason. "Every vertical face of a
+    wrapped cornice" would take its ENDS too, and a street cornice's end lies in
+    the court elevation's plane with fifty wall faces on it: measured on the
+    student-house substrate, 2026-11-30, the first draft of this rule caught it.
+
+    Only a cornice this skin wraps (it runs down the front already, so there is
+    a leg to bring in), and only a skin that clads a facade -- the gate
+    `reveal_faces` and `flush_faces` make: the membrane's drop over the band is
+    waterproofing at its own 8 mm, not the coping's leg.
+    """
+    exterior, _ = wall_faces(faces, fall)
+    target = np.zeros(len(covers), dtype=bool)
+    if not (exterior & covers).any():
+        return target
+    wrap = wrapped(faces, covers) & covers
+    for index, part in enumerate(faces.parts):
+        front = part.metadata.get(CORNICE_FRONT)
+        if front is None:
+            continue
+        # near-PARALLEL, not the half-space: a sloped sill or a chamfered drip
+        # has an outward component too, and is not the front (review)
+        target |= (wrap & (faces.owner == index)
+                   & (faces.normals @ np.asarray(front, dtype=float) > FRONT_COS))
+    return target
+
+
+def skin_offsets(faces, fall, mine, reveal, keep, others, fascia):
     """How far each face's plane moves when this skin is solved: the whole rule.
 
     `facade_offsets` first — the miter onto a neighbouring cladding system — and
@@ -1513,7 +1564,11 @@ def skin_offsets(faces, fall, mine, reveal, keep, others):
     covers *and* holds at `reveal`: there the whole plane is reveal and the test
     passes on its own, with no special case to write.
 
-    Where the two rules want the same plane it **raises** rather than picking.
+    And `fascia_faces` (2026-11-30): a wrapped cornice's front plane moves to
+    `fascia` WHOLE, the coping's fascia with it -- refused if a facade of
+    another element shares the plane.
+
+    Where the rules want the same plane it **raises** rather than picking.
     That is two systems and a substrate feature claiming one surface, and it is
     the same decision `facade_offsets` refuses to take by default. No substrate
     here poses it — every reveal plane is left at `mine` by the miter.
@@ -1521,11 +1576,14 @@ def skin_offsets(faces, fall, mine, reveal, keep, others):
     offsets = facade_offsets(faces, fall, mine, keep, others)
     covers = keep(faces)
     # the joint, and the arris the skin stops flush with. Disjoint by
-    # construction -- `reveal_faces` excludes a cornice `wrapped` names -- so
-    # the two lists below can never ask one plane for two distances
+    # construction -- `reveal_faces` excludes a cornice `wrapped` names. The
+    # front (`fascia_faces`) is vertical where the flush soffit faces down, so
+    # it cannot share a face with either; whether it shares a PLANE is what the
+    # per-plane collection below refuses
     held = reveal_faces(faces, fall, covers)
     flush = flush_faces(faces, fall, covers)
-    if not (held.any() or flush.any()):
+    front = fascia_faces(faces, fall, covers)
+    if not (held.any() or flush.any() or front.any()):
         return offsets
 
     ids, _ = _plane_ids(faces.body)
@@ -1544,11 +1602,18 @@ def skin_offsets(faces, fall, mine, reveal, keep, others):
     # and the guard is structural rather than measured for that reason. Found
     # on review, 2026-08-27
     want: dict[int, float] = {}
-    for mask, distance in ((held, float(reveal)), (flush, 0.0)):
+    fronts: set[int] = set()
+    for mask, distance in ((held, float(reveal)), (flush, 0.0), (front, float(fascia))):
         for plane in np.unique(ids[mask]):
             plane = int(plane)
             if want.get(plane, distance) != distance:
                 on = ids == plane
+                if mask is front or plane in fronts:
+                    raise ValueError(
+                        f"{where(on)} is a wrapped cornice's front, held at {fascia} m, "
+                        f"and also asked for {want[plane] if mask is front else distance} m "
+                        f"as a joint or an arris: the front shares a plane with a soffit "
+                        f"or a cornice this skin stops against")
                 raise ValueError(
                     f"{where(on)} is asked for {want[plane]} m and {distance} m at "
                     f"once: this skin wraps one cornice on it and stops against "
@@ -1557,10 +1622,31 @@ def skin_offsets(faces, fall, mine, reveal, keep, others):
                     f"one of them is not what it looks like"
                 )
             want[plane] = distance
+            if mask is front:
+                fronts.add(plane)
 
+    element = faces.element_of[faces.owner]
+    facade, _ = wall_faces(faces, fall)
     for plane, distance in want.items():
         on = ids == plane
-        if (on & covers & ~(held | flush)).any():
+        if plane in fronts:
+            # the front plane moves WHOLE -- the coping's own fascia rides on it
+            # beside the band, and both are the one leg. So it must carry no
+            # FACADE of another element: a wall there would be dragged in to
+            # `fascia` with the leg. Keyed on exterior wall faces, not on "any
+            # other element", because an ungrouped substrate (no `"object"`)
+            # leaves the cap its own element, reading ROOF, with its fascia on
+            # this plane -- the leg, not a stranger (review)
+            stray = on & facade & ~np.isin(element, element[front & on])
+            strangers = sorted({faces.parts[i].metadata.get("object", i)
+                                for i in np.unique(faces.owner[stray])}, key=str)
+            if strangers:
+                raise ValueError(
+                    f"{where(on)} is a cornice's front, held at {distance} m, and also "
+                    f"carries {strangers}: moving it would pull their faces in to the "
+                    f"fascia with it. The front wants its own plane, or those faces "
+                    f"are not what they look like")
+        elif (on & covers & ~(held | flush)).any():
             continue        # a facade this skin clads; `facade_offsets` owns it
         moved = offsets[on] != mine
         if moved.any():
@@ -2167,6 +2253,7 @@ def skins(params: dict | None = None, faces=None) -> tuple[dict, ...]:
                     fall=fall,
                     mine=entry["distance"],
                     reveal=params["reveal"],
+                    fascia=params["fascia"],
                     keep=bound[name][0],
                     others=tuple(
                         pair for other, pair in bound.items() if other != name

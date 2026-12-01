@@ -154,7 +154,26 @@ def check_seeds(params: dict) -> dict:
             f"or `out` it has no off state, so zero is a malformed file rather "
             f"than a feature switched off"
         )
+    # `fascia` (2026-11-30) is a seed for the same reason and has no off state
+    # either: a wrapped cornice's front leg sits somewhere
+    if "fascia" not in params:
+        raise ParameterError(
+            "parameter fascia: missing — it is a seed like a skin distance, so "
+            "`check_seeds` reads it. Add it to the file, or call `validate` alone"
+        )
+    fascia = float(params["fascia"])
+    if fascia <= 0.0:
+        raise ParameterError(
+            f"parameter fascia={fascia} is not a distance — zero is a malformed "
+            f"file rather than a feature switched off"
+        )
     seeds = {reveal: "reveal"}
+    if fascia in seeds:
+        raise ParameterError(
+            f"parameter fascia={fascia} equals reveal — skin distances must be "
+            f"non-degenerate seeds, or a bug that swaps one for the other is invisible"
+        )
+    seeds[fascia] = "fascia"
     for skin in params["skins"]:
         for key in ("distance", "drop", "out"):
             value = float(skin[key])

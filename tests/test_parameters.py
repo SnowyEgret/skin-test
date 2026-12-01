@@ -16,7 +16,7 @@ def _params():
 def test_the_committed_file_is_valid_and_non_degenerate():
     """The regression check on the file itself, not on a fixture."""
     params = _params()
-    assert {"classify", "fall", "reveal", "skins"} == set(params)
+    assert {"classify", "fall", "reveal", "fascia", "skins"} == set(params)
     assert [s["name"] for s in params["skins"]] == [
         "Membrane", "Cladding", "Masonry-Brick", "Masonry-Firewall",
     ]
@@ -319,3 +319,27 @@ def test_a_zero_reveal_is_refused_by_name_rather_than_dividing_by_it():
         params["reveal"] = bad
         with pytest.raises(parameters.ParameterError, match="reveal"):
             parameters.check_seeds(params)
+
+
+def test_the_fascia_is_a_seed_validated_required_and_never_zero():
+    """`fascia` (2026-11-30) is a distance between two surfaces, like `reveal`: the
+    seeding rule reads it, the schema requires it, and zero is refused by name.
+    0.016 is 2x `Membrane.distance`; 0.018 equals `reveal`; 0.017 is 1/5 of the
+    Cladding's 0.085 -- each refused, each naming fascia."""
+    for bad, words in ((0.016, "Membrane.distance"), (0.018, "reveal"), (0.017, "Cladding.distance")):
+        params = _params()
+        params["fascia"] = bad
+        with pytest.raises(parameters.ParameterError) as raised:
+            parameters.check_seeds(params)
+        assert "fascia" in str(raised.value) and words in str(raised.value), (bad, raised.value)
+    for bad in (0.0, -0.013):
+        params = _params()
+        params["fascia"] = bad
+        with pytest.raises(parameters.ParameterError, match="fascia"):
+            parameters.check_seeds(params)
+    params = _params()
+    del params["fascia"]
+    with pytest.raises(parameters.ParameterError, match="fascia"):
+        parameters.validate(params)
+    with pytest.raises(parameters.ParameterError, match="fascia"):
+        parameters.check_seeds(params)

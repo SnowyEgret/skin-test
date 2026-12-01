@@ -823,7 +823,10 @@ def test_a_wall_a_cornice_finishes_is_clad_in_masonry_at_its_own_allowance():
             return np.isclose(corners, [x, z], rtol=0.0, atol=2e-6).all(axis=1).any()
 
         assert at(0.0, soffit), "the wall-face edge does not reach the cornice"
-        assert at(-0.255, soffit), "the panel does not step out over the cornice"
+        # ...to the cornice's front plus `fascia`, the coping's leg (2026-11-30;
+        # was `distance`, -0.255, before the leg came in)
+        front = named["Cornice-Unit8-E"].bounds[0][0] - params["fascia"]
+        assert at(front, soffit), "the panel does not step out over the cornice"
         assert drop.max() == pytest.approx(soffit, abs=1e-6) or at(0.0, 13.0766)
 
     # ...which leaves the two exactly the masonry's allowance apart **at the
@@ -906,7 +909,7 @@ def test_a_skin_mitres_onto_the_plane_of_the_system_that_dresses_it():
     # owns the corner, and where the skin wraps a cornice and stops flush with
     # its underside. It was two until 2026-08-27
     assert set(np.round(cladding[~masonry], 9).tolist()) == {
-        spec["Cladding"]["distance"], params["reveal"], 0.0
+        spec["Cladding"]["distance"], params["reveal"], params["fascia"], 0.0
     }
 
     # the reveal is read per **plane**, like the miter and for the same reason,
@@ -1574,7 +1577,9 @@ def test_the_skirt_over_a_cornice_runs_to_the_cornice_s_bottom():
     from skinning.skin import parameters, substrate
     from skinning.skin.offset import Faces
 
-    params = parameters.load_validated()
+    # fascia pinned HERE, at the value the band height below was measured at, so a
+    # retuned seed in the yaml does not read as a geometry regression (review)
+    params = dict(parameters.load_validated(), fascia=0.013)
     for path in (DECK, REPO / "deck9-parapets-caps-cornices-clt-insulation-unit7-walls.obj"):
         parts = build.stamped(substrate.from_obj(path, metadata={FACADE: RAINSCREEN}))
         group_cornices(parts)
@@ -1585,13 +1590,18 @@ def test_the_skirt_over_a_cornice_runs_to_the_cornice_s_bottom():
 
         spec = {s["name"]: s for s in skins(params, prepare(parts, params))}
         cladding = _skin_from(spec["Cladding"], parts)
-        # the band on the cornice's own plane, 85 mm out from its outer face
-        band = cladding.vertices[np.abs(cladding.vertices[:, 1] + 0.245) < 1e-6]
+        # the band on the cornice's own plane, `fascia` out from its outer face
+        # (2026-11-30: the coping's leg; it stood `distance`, -0.245, before)
+        band = cladding.vertices[np.abs(cladding.vertices[:, 1] + 0.16 + params["fascia"]) < 1e-6]
         assert band.size, "nothing on the cornice's offset plane"
         assert band[:, 2].min() == pytest.approx(soffit, abs=1e-6), (
             "the skirt does not reach the bottom of the cornice"
         )
-        assert band[:, 2].max() - band[:, 2].min() == pytest.approx(0.184719, abs=1e-6)
+        # 0.184719 while the band stood `distance` out; with the leg at `fascia`
+        # it meets the same sloped coping top 72 mm further in, so 0.41 mm lower.
+        # Measured 2026-11-30 at fascia 0.085 / 0.050 / 0.013: corner z 12.920719
+        # / 12.920518 / 12.920305 -- linear, 0.575 % (the top plane, unmoved)
+        assert band[:, 2].max() - band[:, 2].min() == pytest.approx(0.184305, abs=1e-6)
 
         # ...and it is the cornice's *sides* it runs down, never its top: a band
         # whose top were covered would read as wrapped on a test that did not
@@ -1876,3 +1886,103 @@ def test_the_floor_slabs_bury_the_bearing_ledges_and_join_no_wall():
         "Membrane-Deck9", "Membrane-Headhouse", "Membrane-Unit8",
         "Cladding", "Masonry-Brick", "Masonry-Firewall",
     }
+
+
+def _whole_cladding():
+    """The whole-building substrate, stamped and grouped, with its Cladding spec."""
+    from skinning.pipeline import prepare
+    from skinning.rules import FACADE, RAINSCREEN, skins
+    from skinning.skin import parameters
+
+    params = parameters.load_validated()
+    parts = build.stamped(substrate.from_obj(WHOLE, metadata={FACADE: RAINSCREEN}))
+    faces = prepare(parts, params)
+    spec = {s["name"]: s for s in skins(params, faces)}["Cladding"]
+    return params, faces, spec
+
+
+def test_fascia_takes_a_wrapped_cornice_s_front_and_never_its_ends():
+    """Duncan, 2026-11-30: *"The front surface of a cornice is clad with a special
+    cladding offset."* The front is the face pointing the way the cornice stands
+    proud (`CORNICE_FRONT`). The ends are the trap: the street cornice's end lies
+    in the court elevation's plane, and a rule that took "every vertical face of a
+    wrapped cornice" caught it on the student-house substrate -- so the ends are
+    asserted absent, by normal, on both corniced walls."""
+    from skinning.rules import CORNICE_FRONT, fascia_faces, wrapped
+
+    params, faces, spec = _whole_cladding()
+    covers = spec["keep"](faces)
+    front = fascia_faces(faces, params["fall"], covers)
+    assert front.any()
+    owners = {faces.parts[o].metadata["object"] for o in np.unique(faces.owner[front])}
+    for o in np.unique(faces.owner[front]):
+        direction = np.asarray(faces.parts[o].metadata[CORNICE_FRONT])
+        mine = front & (faces.owner == o)
+        # every selected face points the cornice's own way: no end, no top, no soffit
+        assert np.allclose(faces.normals[mine], direction, atol=1e-6), owners
+    # ...and every wrapped cornice that has a front is represented
+    wrap = wrapped(faces, covers) & covers
+    fronted = {faces.parts[o].metadata["object"] for o in np.unique(faces.owner[wrap])
+               if faces.parts[o].metadata.get(CORNICE_FRONT) is not None}
+    assert owners == fronted and len(owners) >= 2, (owners, fronted)
+    # ...with the ends left out
+    ends = wrap & ~front & (np.abs(faces.normals[:, 2]) < 1e-6)
+    assert ends.any(), "no wrapped cornice end to keep out -- the trap is not posed"
+    # the membrane holds none: it is not the coping's leg
+    from skinning.rules import skins
+    membranes = [s for s in skins(params, faces) if s["name"].startswith("Membrane")]
+    assert membranes and not any(fascia_faces(faces, params["fall"], m["keep"](faces)).any()
+                                 for m in membranes)
+
+
+def test_a_front_plane_carrying_another_element_raises(monkeypatch):
+    """The front plane moves WHOLE (the coping's fascia rides on it with the band),
+    so `skin_offsets` refuses one that carries any face of another element. Posed by
+    widening `fascia_faces` to the wrapped cornices' ends, which lie in elevations
+    full of walls -- the exact over-reach the selection test above guards against."""
+    from skinning import rules
+
+    params, faces, spec = _whole_cladding()
+    real = rules.fascia_faces
+
+    def with_ends(faces, fall, covers):
+        wrap = rules.wrapped(faces, covers) & covers
+        return real(faces, fall, covers) | (wrap & (np.abs(faces.normals[:, 2]) < 1e-6))
+
+    monkeypatch.setattr(rules, "fascia_faces", with_ends)
+    with pytest.raises(ValueError, match="cornice's front"):
+        spec["offsets"](faces)
+
+
+def test_a_cornice_does_not_vote_on_its_element_s_role():
+    """`role_of` classifies an element on its non-cornice members (2026-11-30). The
+    student-house's street cornice at 120 mm past the brick made its parapet element
+    0.670 x 0.6965 across -- block-like at `aspect` 0.85 -- while the parapet alone is
+    a wall. Posed here with the same proportions, non-degenerate on every axis."""
+    from skinning.rules import CORNICE, classifier
+    from skinning.skin import parameters
+    from skinning.skin.substrate import AmbiguousPart, WALL, role_of
+
+    classify = classifier(parameters.load_validated())
+    parapet = trimesh.creation.box(extents=(0.40, 8.648, 0.6965))
+    band = trimesh.creation.box(extents=(0.27, 8.648, 0.07))
+    band.apply_translation((-0.20 - 0.135, 0.0, 0.6965 / 2 - 0.035))     # proud of the -x face, flush on top
+    band.metadata[CORNICE] = True
+    assert role_of(classify, [parapet, band]) == WALL
+    # ...and counted in, the same union is refused -- the case the rule exists for
+    plain = band.copy()
+    plain.metadata = {}
+    with pytest.raises(AmbiguousPart):
+        role_of(classify, [parapet, plain])
+    # ...nor does a joined cap oversailing the band (the second refusal, in Faces.roles)
+    from skinning.skin.substrate import CAP
+    cap = trimesh.creation.box(extents=(0.67, 8.648, 0.034))
+    cap.apply_translation((-0.135, 0.0, 0.6965 / 2 + 0.017))
+    cap.metadata[CAP] = True
+    assert role_of(classify, [parapet, band, cap]) == WALL
+    bare = cap.copy()
+    bare.metadata = {}
+    with pytest.raises(AmbiguousPart):
+        role_of(classify, [parapet, band, bare])
+    # an element of cornices alone is classified as it stands (here: a slab)
+    assert role_of(classify, [band]) == classify(band)

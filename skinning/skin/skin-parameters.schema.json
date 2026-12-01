@@ -4,7 +4,7 @@
   "description": "Every tunable number in the rig. STRICT-COMPLETE: every property is required and additionalProperties is false everywhere, so a missing knob and a misspelt one both fail at the load seam rather than silently taking a default. Per-field validity (types, ranges, required, no strays) is enforced here; the cross-field residue a schema cannot express — non-degenerate seeds, a lapping skin having a direction to lap in, names matching the rule table — lives in Python (skinning/skin/parameters.py and skinning/rules.py).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["classify", "fall", "reveal", "skins"],
+  "required": ["classify", "fall", "reveal", "fascia", "skins"],
   "properties": {
     "classify": {
       "description": "substrate.classify's two thresholds — WALL or ROOF from geometry alone.",
@@ -34,6 +34,11 @@
     },
     "reveal": {
       "description": "The second allowance, metres. Where a cladding skin dies against a cornice it does not cover, or lines the cheeks of an opening cut through a wall, it stands this far off that surface instead of its own distance. One number shared by every skin that clads a facade, because it is a property of how a cladding system meets a substrate feature rather than of any one system. Strictly positive — see build.reveal_faces for which faces take it and build.skin_offsets for how it is applied.",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "fascia": {
+      "description": "Metres. The front of a cornice a cladding skin wraps -- a coping's downturn over the band -- stands this far off the cornice's front face instead of the skin's own distance; the top keeps the distance (Duncan, 2026-11-30). The whole front plane moves, the coping's own fascia with it, so the plane must carry nothing but that cornice's element. Strictly positive -- see rules.fascia_faces and rules.skin_offsets.",
       "type": "number",
       "exclusiveMinimum": 0
     },
