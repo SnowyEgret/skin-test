@@ -380,6 +380,12 @@ def group_cornices(parts: list) -> list:
       `_next_lift` makes when it asks about faces "across this element's
       thickness".
 
+    - *backed over some of its run* (2026-12-23): student-house's `CapPlate-Deck9-E`
+      met `Parapet-Unit8-N` along one vertical edge once deck 9's foot ended in line
+      with that parapet. It passed the four conditions above, backed by 0 mm, became
+      its cornice, and left its own parapet, and the four panels under it, without a
+      slope to read a direction from.
+
     Where several bodies qualify, the one **backing most of the cornice's run**
     wins, and height breaks a tie in that. A band runs along the face it hangs
     on and past the returns at each end, so at a building corner it touches
@@ -437,6 +443,8 @@ def group_cornices(parts: list) -> list:
             # run. At a corner the returns back only their own thickness
             run = 1 - axis
             backed = min(mine[1][run], theirs[1][run]) - max(mine[0][run], theirs[0][run])
+            if backed <= TOL:
+                continue  # backed by nothing: the two touch along a corner's edge, and nothing hangs on that
             rank = (backed, theirs[1][2] - theirs[0][2])
             if index not in hosts or rank > hosts[index][1]:
                 hosts[index] = (other, rank, outward)

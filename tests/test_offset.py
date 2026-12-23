@@ -1134,6 +1134,31 @@ def test_a_cornice_joins_the_wall_it_projects_from():
     assert [p.metadata["name"] for p in parts if p.metadata.get(CORNICE)] == ["Cornice"]
 
 
+def test_a_cap_that_meets_a_wall_along_one_edge_is_not_its_cornice():
+    """student-house, 2026-12-23: `CapPlate-Deck9-E` and `Parapet-Unit8-N` came into line at one corner.
+
+    The cap is within the taller wall's height, shorter, outside its plan and
+    narrower than it is thick, but touches it along one vertical edge: no length
+    of it is backed, so it does not hang there. Overlapped by 5 mm it does, which
+    is what keeps this from being a refusal of everything at a corner.
+    """
+    from skinning.rules import CORNICE, group_cornices
+
+    def pair(overlap):
+        def box(name, lo, hi):
+            lo, hi = np.array(lo), np.array(hi)
+            part = substrate._box(hi - lo, (lo + hi) / 2)
+            part.metadata.update(name=name, object=name)
+            return part
+        wall = box("Tall", [0.4, 2.43, 12.35], [8.08, 2.85, 13.085])
+        cap = box("Cap", [8.08, -0.16, 12.806], [8.344, 2.43 + overlap, 12.833])
+        group_cornices([wall, cap])
+        return cap.metadata["object"], cap.metadata.get(CORNICE, False)
+
+    assert pair(0.0) == ("Cap", False)
+    assert pair(0.005) == ("Tall", True)
+
+
 def _slotted_wall():
     """One wall body with a slot cut down through it, like a scupper.
 
